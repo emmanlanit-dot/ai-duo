@@ -1,5 +1,12 @@
-# Render the Moon Hoax v2 project in the cloud with coldframe (free GitHub Actions).
-# Trigger from the Actions tab ("Run workflow") on your phone, or: coldframe render Video
+# Render the Moon Hoax v2 film: composition "Video" -> src/videos/08_moon_hoax.
+#
+# WHY THIS IS NOT THE REUSABLE coldframe WORKFLOW:
+# the composition resolves the story folder from the VIDEO env var
+# (remotion.config.ts: @story = src/videos/$VIDEO). The reusable workflow has no
+# env input, so VIDEO was unset, remotion.config.ts fell back to "01_example"
+# (the grocery demo), and "Video" silently rendered that 150-frame test.
+# This workflow pins VIDEO below, validates the composition before rendering,
+# then renders, stitches, muxes the narration and verifies with ffprobe.
 name: coldframe
 
 on:
@@ -19,17 +26,256 @@ on:
         description: Output file name (optional)
         default: "08_moon_hoax_v2.mp4"
 
+env:
+  VIDEO: 08_moon_hoax
+  REMOTION_LOOK: full
+  GL: swangle
+  EXPECTED_FRAMES: "1991"
+  EXPECTED_FPS: "30"
+  EXPECTED_WIDTH: "1080"
+  EXPECTED_HEIGHT: "1920"
+
+permissions:
+  contents: read
+
 jobs:
-  render:
-    uses: Razee4315/coldframe/.github/workflows/render.yml@v1
-    with:
-      composition: ${{ inputs.composition }}
-      chunks: ${{ fromJSON(inputs.chunks) }}
-      props: ${{ inputs.props }}
-      output-name: ${{ inputs.output-name }}
-      project-dir: "3d-story-shorts/projects/moon-hoax-1835/code"
-      gl: "swangle"
-      chunk-timeout: 120
-      frame-timeout: 300000
-      concurrency: "100%"
-      min-frames-per-chunk: 60
+  validate:
+    name: Validate composition
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      total: ${{ steps.plan.outputs.total }}
+      fps: ${{ steps.plan.outputs.fps }}
+      size: ${{ steps.plan.outputs.size }}
+      chunks: ${{ steps.plan.outputs.chunks }}
+      started: ${{ steps.plan.outputs.started }}
+    steps:
+      - id: clock
+        run: echo "started=$(date +%s)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v7
+        with: {lfs: true}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: 3d-story-shorts/projects/moon-hoax-1835/code/package-lock.json
+      - name: Install Chrome dependencies
+        run: |
+          libs="libnss3 libdbus-1-3 libatk1.0-0t64 libatk-bridge2.0-0t64 libgbm1 libasound2t64
+            libxrandr2 libxkbcommon0 libxfixes3 libxcomposite1 libxdamage1 libcups2t64
+            libpango-1.0-0 libcairo2 fonts-noto-color-emoji"
+          if dpkg -s $libs > /dev/null 2>&1; then echo "Chrome libraries already installed"; exit 0; fi
+          sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends $libs > /dev/null
+      - name: Install Georgia (typed mastheads / headlines / signs)
+        run: |
+          echo "ttf-mscorefonts-installer msttcorefonts/accepted-mscorefonts-eula select true" | sudo debconf-set-selections
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get update -qq
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ttf-mscorefonts-installer || true
+          sudo fc-cache -fv > /dev/null
+          if ! fc-list | grep -qi georgia; then echo "::warning::Georgia is not installed; typed text may render blank"; fi
+      - name: Install project
+        working-directory: 3d-story-shorts/projects/moon-hoax-1835/code
+        run: |
+          npm ci --no-audit --no-fund
+          fix() {
+            [ -f "node_modules/$1/package.json" ] || return 0
+            [ -d "node_modules/$2" ] && return 0
+            v=$(node -p "require('./node_modules/$1/package.json').version")
+            echo "Adding missing $2@$v"; npm i --no-save --no-audit --no-fund "$2@$v"
+          }
+          fix @rspack/binding @rspack/binding-linux-x64-gnu
+          fix @remotion/renderer @remotion/compositor-linux-x64-gnu
+      - name: Bundle
+        working-directory: 3d-story-shorts/projects/moon-hoax-1835/code
+        run: npx remotion bundle src/index.ts --out-dir=coldframe-bundle
+      - name: Validate composition, frames, story and audio
+        id: plan
+        working-directory: 3d-story-shorts/projects/moon-hoax-1835/code
+        env:
+          COMPOSITION: ${{ inputs.composition }}
+          PROPS: ${{ inputs.props }}
+          CHUNKS: ${{ inputs.chunks }}
+          MIN_FRAMES: "60"
+          SERVE_URL: coldframe-bundle
+          STARTED: ${{ steps.clock.outputs.started }}
+        run: node tools/validate.mjs
+      - name: Probe narration audio
+        working-directory: 3d-story-shorts/projects/moon-hoax-1835/code
+        run: |
+          { echo; echo "## Narration audio (ffprobe)"; echo '```'
+            npx remotion ffprobe -v error -show_entries format=duration:stream=codec_name,sample_rate,channels -of default=nw=1 public/moonhoax/voice.wav
+            echo '```'; } | tee -a coldframe-report/validation.md
+      - uses: actions/upload-artifact@v7
+        with:
+          name: coldframe-bundle
+          path: 3d-story-shorts/projects/moon-hoax-1835/code/coldframe-bundle
+          retention-days: 1
+          include-hidden-files: true
+      - uses: actions/upload-artifact@v7
+        with:
+          name: 08_moon_hoax_v2_validation
+          path: 3d-story-shorts/projects/moon-hoax-1835/code/coldframe-report/validation.md
+          retention-days: 30
+
+  chunk:
+    name: Chunk ${{ matrix.index }} (${{ matrix.start }}-${{ matrix.end }})
+    needs: validate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: true
+      matrix: ${{ fromJSON(needs.validate.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v7
+        with: {lfs: true}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: 3d-story-shorts/projects/moon-hoax-1835/code/package-lock.json
+      - name: Install Chrome dependencies
+        run: |
+          libs="libnss3 libdbus-1-3 libatk1.0-0t64 libatk-bridge2.0-0t64 libgbm1 libasound2t64
+            libxrandr2 libxkbcommon0 libxfixes3 libxcomposite1 libxdamage1 libcups2t64
+            libpango-1.0-0 libcairo2 fonts-noto-color-emoji"
+          if dpkg -s $libs > /dev/null 2>&1; then echo "Chrome libraries already installed"; exit 0; fi
+          sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends $libs > /dev/null
+      - name: Install Georgia (typed mastheads / headlines / signs)
+        run: |
+          echo "ttf-mscorefonts-installer msttcorefonts/accepted-mscorefonts-eula select true" | sudo debconf-set-selections
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get update -qq
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ttf-mscorefonts-installer || true
+          sudo fc-cache -fv > /dev/null
+          if ! fc-list | grep -qi georgia; then echo "::warning::Georgia is not installed; typed text may render blank"; fi
+      - name: Install project
+        working-directory: 3d-story-shorts/projects/moon-hoax-1835/code
+        run: |
+          npm ci --no-audit --no-fund
+          fix() {
+            [ -f "node_modules/$1/package.json" ] || return 0
+            [ -d "node_modules/$2" ] && return 0
+            v=$(node -p "require('./node_modules/$1/package.json').version")
+            echo "Adding missing $2@$v"; npm i --no-save --no-audit --no-fund "$2@$v"
+          }
+          fix @rspack/binding @rspack/binding-linux-x64-gnu
+          fix @remotion/renderer @remotion/compositor-linux-x64-gnu
+      - uses: actions/download-artifact@v8
+        with:
+          name: coldframe-bundle
+          path: 3d-story-shorts/projects/moon-hoax-1835/code/coldframe-bundle
+      - name: Render chunk
+        working-directory: 3d-story-shorts/projects/moon-hoax-1835/code
+        env:
+          COMPOSITION: ${{ inputs.composition }}
+          PROPS: ${{ inputs.props }}
+          RANGE: ${{ matrix.start }}-${{ matrix.end }}
+          INDEX: ${{ matrix.index }}
+          CONCURRENCY: "100%"
+          FRAME_TIMEOUT: "300000"
+        run: |
+          mkdir -p coldframe-out
+          npx remotion render coldframe-bundle "$COMPOSITION" "coldframe-out/chunk-$INDEX.mkv" \
+            --codec=h264-mkv --audio-codec=pcm-16 --crf=16 --frames="$RANGE" --props="$PROPS" \
+            --gl="$GL" --concurrency="$CONCURRENCY" --timeout="$FRAME_TIMEOUT"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: coldframe-part-${{ matrix.index }}
+          path: 3d-story-shorts/projects/moon-hoax-1835/code/coldframe-out/*
+          retention-days: 1
+          compression-level: 0
+
+  stitch:
+    name: Stitch, mux audio, verify
+    needs: [validate, chunk]
+    runs-on: ubuntu-24.04
+    steps:
+      - id: name
+        env:
+          OUT: ${{ inputs.output-name }}
+          COMP: ${{ inputs.composition }}
+          RUN: ${{ github.run_number }}
+        run: |
+          file="${OUT:-$COMP-$RUN}"
+          file="$(printf '%s' "${file%.mp4}" | tr '/\\:*?\"<>|' '_').mp4"
+          echo "file=$file" >> "$GITHUB_OUTPUT"
+          echo "artifact=${file%.mp4}" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v7
+        with: {lfs: false}
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: coldframe-part-*
+          path: ${{ github.workspace }}/parts
+          merge-multiple: true
+      - name: Join chunks, mux narration, verify
+        env:
+          FILE: ${{ steps.name.outputs.file }}
+          TOTAL: ${{ needs.validate.outputs.total }}
+          FPS: ${{ needs.validate.outputs.fps }}
+          SIZE: ${{ needs.validate.outputs.size }}
+          REPORT: ${{ github.workspace }}/verification.md
+        run: |
+          set -euo pipefail
+          command -v ffmpeg > /dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg; }
+          P="$GITHUB_WORKSPACE/parts"; F="$GITHUB_WORKSPACE/final"; mkdir -p "$F"
+          ls -la "$P"
+          for f in "$P"/chunk-*.mkv; do echo "file '$f'"; done | sort > list.txt
+          ffmpeg -hide_banner -loglevel error -y -f concat -safe 0 -i list.txt -c copy joined.mkv
+          # The PCM chunks join sample-exactly. The final video is encoded once with
+          # -r 30: a stream copy from MKV to MP4 makes ffmpeg report 29.97 (30000/1001),
+          # which fails the 30 FPS requirement; re-encoding keeps exactly 30/1.
+          ffmpeg -hide_banner -loglevel error -y -i joined.mkv -map 0:v:0 -map "0:a:0?" \
+            -c:v libx264 -preset medium -crf 17 -pix_fmt yuv420p -r 30 \
+            -c:a aac -b:a 320k -ar 48000 -ac 2 -movflags +faststart "$F/$FILE"
+          OUT="$F/$FILE"
+          W=$(ffprobe -v error -select_streams v:0 -show_entries stream=width -of default=nw=1:nk=1 "$OUT")
+          H=$(ffprobe -v error -select_streams v:0 -show_entries stream=height -of default=nw=1:nk=1 "$OUT")
+          RFR=$(ffprobe -v error -select_streams v:0 -show_entries stream=r_frame_rate -of default=nw=1:nk=1 "$OUT")
+          VC=$(ffprobe -v error -select_streams v:0 -show_entries stream=codec_name -of default=nw=1:nk=1 "$OUT")
+          FRAMES=$(ffprobe -v error -select_streams v:0 -count_packets -show_entries stream=nb_read_packets -of default=nw=1:nk=1 "$OUT")
+          AC=$(ffprobe -v error -select_streams a:0 -show_entries stream=codec_name -of default=nw=1:nk=1 "$OUT")
+          CH=$(ffprobe -v error -select_streams a:0 -show_entries stream=channels -of default=nw=1:nk=1 "$OUT")
+          SR=$(ffprobe -v error -select_streams a:0 -show_entries stream=sample_rate -of default=nw=1:nk=1 "$OUT")
+          DUR=$(ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 "$OUT")
+          DUR_OK=$(awk -v d="$DUR" -v f="$FPS" -v n="$TOTAL" 'BEGIN{e=n/f; print (d>=e-0.10 && d<=e+0.10) ? "PASS" : "FAIL"}')
+          FAIL=0
+          chk() {
+            local name="$1" got="$2" want="$3" result
+            if [ "$got" = "$want" ]; then result=PASS; else result=FAIL; FAIL=$((FAIL+1)); fi
+            echo "| $name | $got | $want | $result |" >> "$REPORT"
+          }
+          {
+            echo "# Verification report — $FILE"
+            echo
+            echo "| Property | Got | Expected | Result |"
+            echo "|---|---|---|---|"
+          } > "$REPORT"
+          chk "Video codec" "$VC" "h264"
+          chk "Width" "$W" "1080"
+          chk "Height" "$H" "1920"
+          chk "Frame rate" "$RFR" "30/1"
+          chk "Frame count" "$FRAMES" "$TOTAL"
+          chk "Audio codec" "$AC" "aac"
+          chk "Audio channels" "$CH" "2"
+          chk "Audio sample rate" "$SR" "48000"
+          echo "| Duration (s) | $DUR | ~$(awk -v f="$FPS" -v n="$TOTAL" 'BEGIN{printf "%.2f", n/f}') | $DUR_OK |" >> "$REPORT"
+          if [ "$DUR_OK" != "PASS" ]; then FAIL=$((FAIL+1)); fi
+          echo >> "$REPORT"
+          if [ "$FAIL" -eq 0 ]; then
+            echo "RESULT: PASS — $FRAMES frames, $W×$H, $RFR, $VC, AAC ${CH}ch ${SR}Hz, ${DUR}s." >> "$REPORT"
+          else
+            echo "RESULT: FAIL — $FAIL check(s) failed." >> "$REPORT"
+          fi
+          cat "$REPORT"
+          cat "$REPORT" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$FAIL" -ne 0 ]; then echo "::error::Verification failed"; exit 1; fi
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.name.outputs.artifact }}
+          path: final/*.mp4
+          retention-days: 30
+          compression-level: 0
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.name.outputs.artifact }}_verification
+          path: ${{ github.workspace }}/verification.md
+          retention-days: 30

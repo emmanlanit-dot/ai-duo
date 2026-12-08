@@ -1,0 +1,19 @@
+# Dependencies (installed from package-lock.json)
+node_modules/
+
+# Remotion render output: full_silent.mp4, check.mp4, test.mp4, check_log.txt
+out/
+
+# Cloud check stills and contact sheets from scripts/stills.sh
+stills/
+
+# coldframe cloud-render scratch (bundle, chunks, reports)
+coldframe-bundle/
+coldframe-bundle-demo/
+coldframe-out/
+coldframe-report/
+
+# Generated video and audio: render output, plus voiceover.wav written by prepare_voice.py
+final.mp4
+final_previous.mp4
+voiceover.wav
