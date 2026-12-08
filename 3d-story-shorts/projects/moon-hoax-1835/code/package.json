@@ -1,0 +1,38 @@
+{
+  "name": "animated-shorts-kit",
+  "private": true,
+  "scripts": {
+    "postinstall": "if [ \"$(uname -s)\" = \"Linux\" ]; then sudo env DEBIAN_FRONTEND=noninteractive apt-get update -qq && sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ttf-mscorefonts-installer && sudo fc-cache -fv; fi",
+    "studio": "remotion studio src/index.ts",
+    "gates": "tsx --tsconfig src/videos/$VIDEO/tsconfig.json src/engine/check/gates.ts",
+    "still": "remotion still src/index.ts Preview out/still_$VIDEO.png --frame=60",
+    "preview": "remotion render src/index.ts Preview out/${VIDEO}_preview.mp4",
+    "still:full": "REMOTION_LOOK=full remotion still src/index.ts Preview out/still_full_$VIDEO.png --frame=60",
+    "preview:full": "REMOTION_LOOK=full remotion render src/index.ts Preview out/${VIDEO}_preview_full.mp4"
+  },
+  "dependencies": {
+    "@fontsource/archivo-black": "^5.3.0",
+    "@react-three/fiber": "^8.18.0",
+    "@react-three/postprocessing": "^2.19.1",
+    "@remotion/cli": "^4.0.545",
+    "@remotion/three": "^4.0.545",
+    "postprocessing": "^6.39.6",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "remotion": "^4.0.545",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@types/three": "^0.187.0",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
+  },
+  "version": "3.0.0",
+  "allowScripts": {
+    "esbuild@0.28.1": true,
+    "ffmpeg-static@5.3.0": true
+  }
+}

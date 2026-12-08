@@ -1,0 +1,35 @@
+# Render the Moon Hoax v2 project in the cloud with coldframe (free GitHub Actions).
+# Trigger from the Actions tab ("Run workflow") on your phone, or: coldframe render Video
+name: coldframe
+
+on:
+  workflow_dispatch:
+    inputs:
+      composition:
+        description: Composition id
+        required: true
+        default: "Video"
+      chunks:
+        description: Parallel machines (1-20)
+        default: "20"
+      props:
+        description: Input props (JSON)
+        default: "{}"
+      output-name:
+        description: Output file name (optional)
+        default: "08_moon_hoax_v2.mp4"
+
+jobs:
+  render:
+    uses: Razee4315/coldframe/.github/workflows/render.yml@v1
+    with:
+      composition: ${{ inputs.composition }}
+      chunks: ${{ fromJSON(inputs.chunks) }}
+      props: ${{ inputs.props }}
+      output-name: ${{ inputs.output-name }}
+      project-dir: "3d-story-shorts/projects/moon-hoax-1835/code"
+      gl: "swangle"
+      chunk-timeout: 120
+      frame-timeout: 300000
+      concurrency: "100%"
+      min-frames-per-chunk: 60
