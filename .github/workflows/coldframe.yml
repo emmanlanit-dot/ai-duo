@@ -181,7 +181,8 @@ jobs:
         with:
           name: coldframe-part-${{ matrix.index }}
           path: 3d-story-shorts/projects/moon-hoax-1835/code/coldframe-out/*
-          retention-days: 1
+          # Long enough to stitch again from an already rendered run.
+          retention-days: 7
           compression-level: 0
 
   stitch:
@@ -189,85 +190,51 @@ jobs:
     needs: [validate, chunk]
     runs-on: ubuntu-24.04
     steps:
+      # Only key=value lines may enter $GITHUB_OUTPUT. A newline inside an input
+      # value used to be copied straight into the file, so the line after it had
+      # no "key=" and the runner rejected the step ("Invalid format 'chunks_ 20'").
+      # Now the value is cut to its first line and every character that is not
+      # safe in an artifact name becomes "_".
       - id: name
         env:
           OUT: ${{ inputs.output-name }}
           COMP: ${{ inputs.composition }}
           RUN: ${{ github.run_number }}
         run: |
-          file="${OUT:-$COMP-$RUN}"
-          file="$(printf '%s' "${file%.mp4}" | tr '/\\:*?\"<>|' '_').mp4"
-          echo "file=$file" >> "$GITHUB_OUTPUT"
-          echo "artifact=${file%.mp4}" >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+          first_line() { local s="$1"; s="${s%%$'\n'*}"; s="${s%$'\r'}"; printf '%s' "$s"; }
+          base="$(first_line "${OUT:-}")"
+          if [ -z "${base// /}" ]; then base="$(first_line "${COMP:-Video}-${RUN:-0}")"; fi
+          base="${base%.mp4}"
+          base="$(printf '%s' "$base" | tr -d '\r\n\t' | tr -c 'A-Za-z0-9._-' '_')"
+          base="${base#_}"
+          if [ -z "$base" ]; then base="video-${RUN:-0}"; fi
+          printf 'file=%s\n' "$base.mp4" >> "$GITHUB_OUTPUT"
+          printf 'artifact=%s\n' "$base" >> "$GITHUB_OUTPUT"
+          echo "Output file: $base.mp4"
+          echo "Artifact name: $base"
       - uses: actions/checkout@v7
         with: {lfs: false}
+      - name: Install ffmpeg
+        run: command -v ffmpeg > /dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg; }
       - uses: actions/download-artifact@v8
         with:
           pattern: coldframe-part-*
           path: ${{ github.workspace }}/parts
           merge-multiple: true
       - name: Join chunks, mux narration, verify
+        working-directory: 3d-story-shorts/projects/moon-hoax-1835/code
         env:
           FILE: ${{ steps.name.outputs.file }}
+          PARTS: ${{ github.workspace }}/parts
+          OUT_DIR: ${{ github.workspace }}/final
+          REPORT: ${{ github.workspace }}/verification.md
           TOTAL: ${{ needs.validate.outputs.total }}
           FPS: ${{ needs.validate.outputs.fps }}
-          SIZE: ${{ needs.validate.outputs.size }}
-          REPORT: ${{ github.workspace }}/verification.md
-        run: |
-          set -euo pipefail
-          command -v ffmpeg > /dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg; }
-          P="$GITHUB_WORKSPACE/parts"; F="$GITHUB_WORKSPACE/final"; mkdir -p "$F"
-          ls -la "$P"
-          for f in "$P"/chunk-*.mkv; do echo "file '$f'"; done | sort > list.txt
-          ffmpeg -hide_banner -loglevel error -y -f concat -safe 0 -i list.txt -c copy joined.mkv
-          # The PCM chunks join sample-exactly. The final video is encoded once with
-          # -r 30: a stream copy from MKV to MP4 makes ffmpeg report 29.97 (30000/1001),
-          # which fails the 30 FPS requirement; re-encoding keeps exactly 30/1.
-          ffmpeg -hide_banner -loglevel error -y -i joined.mkv -map 0:v:0 -map "0:a:0?" \
-            -c:v libx264 -preset medium -crf 17 -pix_fmt yuv420p -r 30 \
-            -c:a aac -b:a 320k -ar 48000 -ac 2 -movflags +faststart "$F/$FILE"
-          OUT="$F/$FILE"
-          W=$(ffprobe -v error -select_streams v:0 -show_entries stream=width -of default=nw=1:nk=1 "$OUT")
-          H=$(ffprobe -v error -select_streams v:0 -show_entries stream=height -of default=nw=1:nk=1 "$OUT")
-          RFR=$(ffprobe -v error -select_streams v:0 -show_entries stream=r_frame_rate -of default=nw=1:nk=1 "$OUT")
-          VC=$(ffprobe -v error -select_streams v:0 -show_entries stream=codec_name -of default=nw=1:nk=1 "$OUT")
-          FRAMES=$(ffprobe -v error -select_streams v:0 -count_packets -show_entries stream=nb_read_packets -of default=nw=1:nk=1 "$OUT")
-          AC=$(ffprobe -v error -select_streams a:0 -show_entries stream=codec_name -of default=nw=1:nk=1 "$OUT")
-          CH=$(ffprobe -v error -select_streams a:0 -show_entries stream=channels -of default=nw=1:nk=1 "$OUT")
-          SR=$(ffprobe -v error -select_streams a:0 -show_entries stream=sample_rate -of default=nw=1:nk=1 "$OUT")
-          DUR=$(ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 "$OUT")
-          DUR_OK=$(awk -v d="$DUR" -v f="$FPS" -v n="$TOTAL" 'BEGIN{e=n/f; print (d>=e-0.10 && d<=e+0.10) ? "PASS" : "FAIL"}')
-          FAIL=0
-          chk() {
-            local name="$1" got="$2" want="$3" result
-            if [ "$got" = "$want" ]; then result=PASS; else result=FAIL; FAIL=$((FAIL+1)); fi
-            echo "| $name | $got | $want | $result |" >> "$REPORT"
-          }
-          {
-            echo "# Verification report — $FILE"
-            echo
-            echo "| Property | Got | Expected | Result |"
-            echo "|---|---|---|---|"
-          } > "$REPORT"
-          chk "Video codec" "$VC" "h264"
-          chk "Width" "$W" "1080"
-          chk "Height" "$H" "1920"
-          chk "Frame rate" "$RFR" "30/1"
-          chk "Frame count" "$FRAMES" "$TOTAL"
-          chk "Audio codec" "$AC" "aac"
-          chk "Audio channels" "$CH" "2"
-          chk "Audio sample rate" "$SR" "48000"
-          echo "| Duration (s) | $DUR | ~$(awk -v f="$FPS" -v n="$TOTAL" 'BEGIN{printf "%.2f", n/f}') | $DUR_OK |" >> "$REPORT"
-          if [ "$DUR_OK" != "PASS" ]; then FAIL=$((FAIL+1)); fi
-          echo >> "$REPORT"
-          if [ "$FAIL" -eq 0 ]; then
-            echo "RESULT: PASS — $FRAMES frames, $W×$H, $RFR, $VC, AAC ${CH}ch ${SR}Hz, ${DUR}s." >> "$REPORT"
-          else
-            echo "RESULT: FAIL — $FAIL check(s) failed." >> "$REPORT"
-          fi
-          cat "$REPORT"
-          cat "$REPORT" >> "$GITHUB_STEP_SUMMARY"
-          if [ "$FAIL" -ne 0 ]; then echo "::error::Verification failed"; exit 1; fi
+          WIDTH: ${{ env.EXPECTED_WIDTH }}
+          HEIGHT: ${{ env.EXPECTED_HEIGHT }}
+          EXPECTED_CHUNKS: ${{ inputs.chunks }}
+        run: bash tools/stitch-verify.sh
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ steps.name.outputs.artifact }}

@@ -129,13 +129,17 @@ function writeReport(lines) {
   ]);
 
   if (process.env.GITHUB_OUTPUT) {
+    // $GITHUB_OUTPUT accepts only "key=value" lines. Flatten every value so a
+    // newline in an input can never add a line without a key (the runner then
+    // stops the step with "Invalid format").
+    const out = (key, value) => `${key}=${String(value).replace(/[\r\n]+/g, ' ').trim()}`;
     fs.appendFileSync(process.env.GITHUB_OUTPUT, [
-      `matrix=${JSON.stringify({include})}`,
-      `total=${total}`,
-      `fps=${comp.fps}`,
-      `size=${comp.width}x${comp.height}`,
-      `chunks=${n}`,
-      `started=${process.env.STARTED || ''}`,
+      out('matrix', JSON.stringify({include})),
+      out('total', total),
+      out('fps', comp.fps),
+      out('size', `${comp.width}x${comp.height}`),
+      out('chunks', n),
+      out('started', process.env.STARTED || ''),
     ].join('\n') + '\n');
   }
 

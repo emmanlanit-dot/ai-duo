@@ -1,0 +1,93 @@
+# Recovery: finish an already rendered Moon Hoax v2 run without re-rendering.
+#
+# Use this when a coldframe run rendered all 20 chunk artifacts but the stitch
+# job failed. It downloads the "coldframe-part-*" artifacts of that run, joins
+# them in order, muxes the narration, checks with ffprobe and uploads the same
+# artifacts as a full run: the MP4 and the verification report.
+#
+# Nothing is rendered here, so it finishes in a few minutes.
+name: stitch
+
+on:
+  workflow_dispatch:
+    inputs:
+      run-id:
+        description: Run id that holds the coldframe-part-* chunks (Actions > coldframe > run)
+        required: true
+      output-name:
+        description: Output file name (optional)
+        default: "08_moon_hoax_v2.mp4"
+      chunks:
+        description: Chunk artifacts to expect (1-20)
+        default: "20"
+
+env:
+  EXPECTED_FRAMES: "1991"
+  EXPECTED_FPS: "30"
+  EXPECTED_WIDTH: "1080"
+  EXPECTED_HEIGHT: "1920"
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  stitch:
+    name: Stitch existing chunks, mux audio, verify
+    runs-on: ubuntu-24.04
+    steps:
+      # Only key=value lines may enter $GITHUB_OUTPUT. A newline inside an input
+      # value used to be copied straight into the file, so the line after it had
+      # no "key=" and the runner rejected the step with "Invalid format 'chunks_ 20'".
+      - id: name
+        env:
+          OUT: ${{ inputs.output-name }}
+          RUN: ${{ inputs.run-id }}
+        run: |
+          set -euo pipefail
+          first_line() { local s="$1"; s="${s%%$'\n'*}"; s="${s%$'\r'}"; printf '%s' "$s"; }
+          base="$(first_line "${OUT:-}")"
+          if [ -z "${base// /}" ]; then base="$(first_line "08_moon_hoax_v2-${RUN:-0}")"; fi
+          base="${base%.mp4}"
+          base="$(printf '%s' "$base" | tr -d '\r\n\t' | tr -c 'A-Za-z0-9._-' '_')"
+          base="${base#_}"
+          if [ -z "$base" ]; then base="08_moon_hoax_v2-${RUN:-0}"; fi
+          printf 'file=%s\n' "$base.mp4" >> "$GITHUB_OUTPUT"
+          printf 'artifact=%s\n' "$base" >> "$GITHUB_OUTPUT"
+          echo "Output file: $base.mp4"
+          echo "Artifact name: $base"
+      - uses: actions/checkout@v7
+        with: {lfs: false}
+      - name: Install ffmpeg
+        run: command -v ffmpeg > /dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg; }
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: coldframe-part-*
+          path: ${{ github.workspace }}/parts
+          merge-multiple: true
+          run-id: ${{ inputs.run-id }}
+          github-token: ${{ github.token }}
+      - name: Join chunks, mux narration, verify
+        working-directory: 3d-story-shorts/projects/moon-hoax-1835/code
+        env:
+          FILE: ${{ steps.name.outputs.file }}
+          PARTS: ${{ github.workspace }}/parts
+          OUT_DIR: ${{ github.workspace }}/final
+          REPORT: ${{ github.workspace }}/verification.md
+          TOTAL: ${{ env.EXPECTED_FRAMES }}
+          FPS: ${{ env.EXPECTED_FPS }}
+          WIDTH: ${{ env.EXPECTED_WIDTH }}
+          HEIGHT: ${{ env.EXPECTED_HEIGHT }}
+          EXPECTED_CHUNKS: ${{ inputs.chunks }}
+        run: bash tools/stitch-verify.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.name.outputs.artifact }}
+          path: final/*.mp4
+          retention-days: 30
+          compression-level: 0
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.name.outputs.artifact }}_verification
+          path: ${{ github.workspace }}/verification.md
+          retention-days: 30
