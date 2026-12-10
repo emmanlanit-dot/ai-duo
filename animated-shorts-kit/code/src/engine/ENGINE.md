@@ -67,3 +67,7 @@ Waive only what Mahdi accepted (solids.ts GATE_WAIVERS, with why).
   remotion.config.ts / webpack.mjs NormalModuleReplacementPlugin (engine/chars/* -> engine/chars_full/*). v1 archived: src_engine_v1_archive/ (outside src).
 - v3 2026-12-09 (story 06_everyone_has_a_clone): NEW kits/suburb/signs.tsx `StreetNotice` (a physical town notice board with a printed canvas face the camera can frame as `prop:sign`); captions gain an optional per-story key-word highlight (`export const CAP_HI: number[]` in timeline.ts, read defensively, no change for stories without it).
 - 2026-11-29: NEW chars/roblox.tsx (Roblox-style 3D characters kid/dad/mom: lathe heads + curved face decal, clumped hair, canvas fabric textures, walk/wave/look). Used from a story's set.tsx (SetAfter), not via stage people[] -> camera uses 'pos:' subjects and the gates do NOT see these characters yet (TODO). Story 05_roblox_test. Cloud stills without network: tools/cloud_thumb/ (esbuild + @remotion/player Thumbnail + headless Chrome).
+
+## v3.1 (2026-12-10)
+- `render/Video.tsx`: input prop `captions` (default true). `--props='{"captions":false}'` hides the caption
+  track, next to the existing `voice:false`. Both default to on, so no existing story changes.

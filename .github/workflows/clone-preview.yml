@@ -1,10 +1,12 @@
-# Render the 10 s Roblox preview of "Everyone Has a Clone" from animated-shorts-kit.
+# Render the 10 s Roblox visual test of "Everyone Has a Clone" from animated-shorts-kit.
 #
 # WHY ITS OWN WORKFLOW:
 # the kit picks the story folder from the VIDEO env var (remotion.config.ts: @story = src/videos/$VIDEO).
 # Without it, the kit falls back to 01_example and renders the wrong film. The value is pinned here.
 # The kit has no browser dependencies in package.json: Remotion downloads its own headless Chrome,
 # but the runner still needs the shared X/NSS/GTK libraries below.
+#
+# This test has no narration and no captions: props {"voice":false,"captions":false}.
 name: clone-preview
 
 on:
@@ -18,10 +20,15 @@ on:
         description: Engine tier (lite or full)
         required: true
         default: "lite"
+      sound:
+        description: "on = narration + captions, off = silent visual test"
+        required: true
+        default: "off"
   push:
     branches:
       - main
       - "freebuff/**"
+      - "roblox/**"
     paths:
       - ".github/workflows/clone-preview.yml"
       - "animated-shorts-kit/code/src/videos/06_everyone_has_a_clone/**"
@@ -31,6 +38,7 @@ on:
 env:
   VIDEO: ${{ github.event.inputs.video || '06_everyone_has_a_clone' }}
   REMOTION_LOOK: ${{ github.event.inputs.look || 'lite' }}
+  SOUND: ${{ github.event.inputs.sound || 'off' }}
   WORKDIR: animated-shorts-kit/code
 
 permissions:
@@ -70,13 +78,17 @@ jobs:
         working-directory: ${{ env.WORKDIR }}
         run: |
           mkdir -p out/06
-          npx remotion render src/index.ts Preview out/06/preview.mp4 --concurrency=100% --crf=20
+          if [ "$SOUND" = "on" ]; then PROPS='{"voice":true,"captions":true}'; else PROPS='{"voice":false,"captions":false}'; fi
+          echo "props: $PROPS"
+          npx remotion render src/index.ts Preview out/06/preview.mp4 \
+            --gl=swangle --concurrency=4 --crf=20 --timeout=180000 --props="$PROPS" \
+            2>&1 | tee out/06/render.log
 
       - name: Probe output
         working-directory: ${{ env.WORKDIR }}
         run: |
           npx remotion ffprobe -v error \
-            -show_entries format=duration,size:stream=codec_name,width,height,r_frame_rate,sample_rate \
+            -show_entries format=duration,size:stream=codec_name,width,height,r_frame_rate \
             -of default=nw=1 out/06/preview.mp4
 
       - name: Contact sheet (one frame every 0.5 s)
@@ -88,9 +100,12 @@ jobs:
           ls -l out/06
 
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: ${{ env.VIDEO }}-preview
           path: |
             animated-shorts-kit/code/out/06/preview.mp4
             animated-shorts-kit/code/out/06/contact_sheet.png
+            animated-shorts-kit/code/out/06/render.log
+          if-no-files-found: warn
           retention-days: 14

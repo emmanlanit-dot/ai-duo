@@ -194,6 +194,7 @@ const Inner: React.FC<{f: number; rt: number; width: number; height: number}> = 
   { const sh = shotAt(f), sw = st.extra.includes('sunsweep') ? (sh.t - 0.5) * 2 : 0; setFaceLight(tod, k, sunOffset(LOOK_LIGHT[tod].sunOff, sw)); }   // engine v2
   const bg = new THREE.Color(LOOK_BG[tod]).lerp(new THREE.Color('#1a2350'), k), fogC = new THREE.Color(FG.color).lerp(new THREE.Color('#1a2350'), k);
   const voice = (getInputProps() as any).voice !== false;
+  const capsOn = (getInputProps() as any).captions !== false;   // engine v3: input prop captions:false hides the caption track (silent visual tests)
   return (
     <AbsoluteFill style={{backgroundColor: '#000'}}>
       {voice && AUDIO.voice && <Audio src={staticFile(AUDIO.voice)} />}
@@ -212,7 +213,7 @@ const Inner: React.FC<{f: number; rt: number; width: number; height: number}> = 
       </ThreeCanvas>
       </div>
       {fl > 0 && <AbsoluteFill style={{backgroundColor: '#fff', opacity: fl}} />}
-      <Caption f={f} width={width} height={height} />
+      {capsOn && <Caption f={f} width={width} height={height} />}
     </AbsoluteFill>
   );
 };
