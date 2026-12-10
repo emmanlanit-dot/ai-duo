@@ -39,8 +39,6 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
-          cache-dependency-path: 3d-story-shorts/projects/everyone-has-a-clone/code/package.json
 
       - name: Install browser libraries
         run: |
