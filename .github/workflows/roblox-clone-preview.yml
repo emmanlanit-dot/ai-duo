@@ -1,0 +1,81 @@
+name: roblox-clone-preview
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: roblox-clone-preview
+  cancel-in-progress: false
+
+jobs:
+  preview:
+    name: Build first 10 seconds
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Check out project
+        uses: actions/checkout@v4
+
+      - name: Verify and extract uploaded kit
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f assets/animated-shorts-kit.zip || {
+            echo "::error::Missing assets/animated-shorts-kit.zip. Follow the project's UPLOAD_KIT.md."
+            exit 1
+          }
+          mkdir -p "$RUNNER_TEMP/kit"
+          unzip -q assets/animated-shorts-kit.zip -d "$RUNNER_TEMP/kit"
+          CODE="$RUNNER_TEMP/kit/animated-shorts-kit/code"
+          test -f "$CODE/package.json"
+          mkdir -p "$CODE/src/videos/05_everyone_has_a_clone"
+          cp -R 3d-story-shorts/projects/everyone-has-a-clone/code/src/videos/05_everyone_has_a_clone/. "$CODE/src/videos/05_everyone_has_a_clone/"
+          echo "CODE_DIR=$CODE" >> "$GITHUB_ENV"
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: 3d-story-shorts/projects/everyone-has-a-clone/code/package.json
+
+      - name: Install browser libraries
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends \
+            libnss3 libdbus-1-3 libatk1.0-0t64 libatk-bridge2.0-0t64 \
+            libgbm1 libasound2t64 libxrandr2 libxkbcommon0 libxfixes3 \
+            libxcomposite1 libxdamage1 libcups2t64 libpango-1.0-0 \
+            libcairo2 fonts-noto-color-emoji ffmpeg
+
+      - name: Install kit dependencies
+        working-directory: ${{ env.CODE_DIR }}
+        run: npm install --no-audit --no-fund
+
+      - name: Run kit gates
+        working-directory: ${{ env.CODE_DIR }}
+        env:
+          VIDEO: 05_everyone_has_a_clone
+          REMOTION_LOOK: lite
+        run: npx tsx --tsconfig src/videos/05_everyone_has_a_clone/tsconfig.json src/engine/check/gates.ts
+
+      - name: Render 10-second preview
+        working-directory: ${{ env.CODE_DIR }}
+        env:
+          VIDEO: 05_everyone_has_a_clone
+          REMOTION_LOOK: lite
+        run: |
+          mkdir -p out
+          npx remotion render src/index.ts Preview out/everyone-has-a-clone_v1_preview.mp4 \
+            --codec=h264 --crf=20 --frames=0-299 --gl=swangle --concurrency=2 --timeout=240000
+
+      - name: Upload preview
+        uses: actions/upload-artifact@v4
+        with:
+          name: everyone-has-a-clone-v1-preview
+          path: ${{ env.CODE_DIR }}/out/everyone-has-a-clone_v1_preview.mp4
+          if-no-files-found: error
+          retention-days: 7
