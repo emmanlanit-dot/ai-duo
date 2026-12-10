@@ -1,0 +1,5 @@
+[hook] In this town, everyone has a clone.
+[world] If yours sees your face,
+[meet] it takes your place.
+[price] The real you disappears.
+[after]
