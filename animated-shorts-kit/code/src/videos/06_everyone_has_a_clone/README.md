@@ -37,6 +37,8 @@ approved script is untouched.
   (`chars_full/faceLight.ts` missing rbx TODs, `process` types in checkers, `suburb.tsx` Vector2).
 
 ## Preview
+- The review cut is silent: `--props='{"voice":false,"captions":false}'`. The narration and caption files
+  stay in the story, so the same commit renders with sound by passing `true` to both.
 - `out/06/preview.mp4` — 540×960, 30 fps, 286 frames (9.54 s), h264 + AAC.
 - `out/06/contact_sheet.png` — one frame every 0.5 s (5 × 4).
 - Stills: `out/06/f*.png`, `q250.png` (8.33 s), `q285.png` (last frame).
