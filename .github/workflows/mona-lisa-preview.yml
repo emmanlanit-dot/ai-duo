@@ -1,0 +1,146 @@
+# Cloud preview for the Mona Lisa 1911 short (11.4 s).
+# Runs the gates, then renders the 342-frame "Preview" composition (540x960, 30 fps).
+# The delivery render stays on the creator's machine (AGENTS.md rule 6).
+#
+# The composition reads the story folder from VIDEO (remotion.config.ts: @story = src/videos/$VIDEO).
+# VIDEO is pinned below. Without it the config falls back to "01_example" and renders the wrong film.
+name: mona-lisa-preview
+
+on:
+  workflow_dispatch:
+    inputs:
+      look:
+        description: "Look: lite (default) or full"
+        type: choice
+        options: [lite, full]
+        default: lite
+      crf:
+        description: "H.264 quality 0-51 (lower is better and bigger)"
+        default: "18"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mona-lisa-preview
+  cancel-in-progress: false
+
+env:
+  VIDEO: 09_mona_lisa
+  CODE_DIR: 3d-story-shorts/projects/mona-lisa-1911/code
+  EXPECTED_FRAMES: "342"
+  EXPECTED_SECONDS: "11.4"
+  EXPECTED_WIDTH: "540"
+  EXPECTED_HEIGHT: "960"
+
+jobs:
+  preview:
+    name: Gates, then render the Preview
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      REMOTION_LOOK: ${{ inputs.look }}
+      OUT_FILE: out/09_mona_lisa_v1_${{ inputs.look }}_preview.mp4
+    steps:
+      - name: Validate look
+        run: |
+          set -euo pipefail
+          case "${REMOTION_LOOK:-}" in
+            lite|full) ;;
+            *) echo "::error::REMOTION_LOOK must be exactly 'lite' or 'full', got '${REMOTION_LOOK:-}'"; exit 1 ;;
+          esac
+          echo "REMOTION_LOOK=$REMOTION_LOOK"
+
+      - name: Check out project
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install browser libraries and ffmpeg
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends \
+            libnss3 libdbus-1-3 libatk1.0-0t64 libatk-bridge2.0-0t64 \
+            libgbm1 libasound2t64 libxrandr2 libxkbcommon0 libxfixes3 \
+            libxcomposite1 libxdamage1 libcups2t64 libpango-1.0-0 \
+            libcairo2 fonts-noto-color-emoji ffmpeg
+          command -v ffprobe > /dev/null || { echo "::error::ffprobe is missing (ffmpeg package)"; exit 1; }
+
+      - name: Install Georgia (newsprint set)
+        run: |
+          set -euo pipefail
+          echo "ttf-mscorefonts-installer msttcorefonts/accepted-mscorefonts-eula select true" | sudo debconf-set-selections
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get update -qq
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ttf-mscorefonts-installer || true
+          sudo fc-cache -fv > /dev/null
+          fc-list | grep -qi georgia || echo "::warning::Georgia is not installed; typed text may render blank"
+
+      - name: Install project dependencies
+        working-directory: ${{ env.CODE_DIR }}
+        run: |
+          set -euo pipefail
+          test -f package-lock.json || { echo "::error::package-lock.json is missing"; exit 1; }
+          npm ci --no-audit --no-fund
+          fix() {
+            [ -f "node_modules/$1/package.json" ] || return 0
+            [ -d "node_modules/$2" ] && return 0
+            v=$(node -p "require('./node_modules/$1/package.json').version")
+            echo "Adding missing $2@$v"; npm i --no-save --no-audit --no-fund "$2@$v"
+          }
+          fix @rspack/binding @rspack/binding-linux-x64-gnu
+          fix @remotion/renderer @remotion/compositor-linux-x64-gnu
+
+      - name: Run gates (must report hard=0)
+        working-directory: ${{ env.CODE_DIR }}
+        run: |
+          set -euo pipefail
+          npx tsx --tsconfig "src/videos/$VIDEO/tsconfig.json" src/engine/check/gates.ts 2>&1 | tee "$RUNNER_TEMP/gates.log"
+          grep -q "GATES: PASS  hard=0" "$RUNNER_TEMP/gates.log" || { echo "::error::Gates did not report hard=0"; exit 1; }
+
+      - name: Render the Preview composition
+        working-directory: ${{ env.CODE_DIR }}
+        env:
+          CRF: ${{ inputs.crf }}
+        run: |
+          set -euo pipefail
+          case "$CRF" in
+            ''|*[!0-9]*) echo "::error::CRF must be a whole number from 0 to 51, got '$CRF'"; exit 1 ;;
+          esac
+          crf_value=$((10#$CRF))
+          if [ "$crf_value" -lt 0 ] || [ "$crf_value" -gt 51 ]; then
+            echo "::error::CRF must be from 0 to 51, got '$CRF'"; exit 1
+          fi
+          echo "CRF: $CRF"
+          mkdir -p out
+          npx remotion render src/index.ts Preview "$OUT_FILE" \
+            --codec=h264 --crf="$CRF" --gl=swangle --concurrency=2 --timeout=240000
+
+      - name: Verify the file with ffprobe
+        working-directory: ${{ env.CODE_DIR }}
+        run: |
+          set -euo pipefail
+          test -f "$OUT_FILE" || { echo "::error::$OUT_FILE was not written"; exit 1; }
+          frames=$(ffprobe -v error -count_frames -select_streams v:0 -show_entries stream=nb_read_frames -of default=nw=1:nk=1 "$OUT_FILE")
+          width=$(ffprobe -v error -select_streams v:0 -show_entries stream=width -of default=nw=1:nk=1 "$OUT_FILE")
+          height=$(ffprobe -v error -select_streams v:0 -show_entries stream=height -of default=nw=1:nk=1 "$OUT_FILE")
+          seconds=$(ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 "$OUT_FILE")
+          echo "ffprobe: $OUT_FILE frames=$frames size=${width}x${height} duration=${seconds}s"
+          [ "$frames" = "$EXPECTED_FRAMES" ] || { echo "::error::Expected $EXPECTED_FRAMES frames, got $frames"; exit 1; }
+          [ "$width" = "$EXPECTED_WIDTH" ] || { echo "::error::Expected width $EXPECTED_WIDTH, got $width"; exit 1; }
+          [ "$height" = "$EXPECTED_HEIGHT" ] || { echo "::error::Expected height $EXPECTED_HEIGHT, got $height"; exit 1; }
+          awk -v d="$seconds" -v e="$EXPECTED_SECONDS" 'BEGIN { exit (d - e > 0.2 || e - d > 0.2) ? 1 : 0 }' \
+            || { echo "::error::Expected about ${EXPECTED_SECONDS}s, got ${seconds}s"; exit 1; }
+
+      - name: Upload preview and gates log
+        uses: actions/upload-artifact@v4
+        with:
+          name: mona-lisa-v1-preview
+          path: |
+            ${{ env.CODE_DIR }}/${{ env.OUT_FILE }}
+            ${{ runner.temp }}/gates.log
+          if-no-files-found: error
+          retention-days: 7
