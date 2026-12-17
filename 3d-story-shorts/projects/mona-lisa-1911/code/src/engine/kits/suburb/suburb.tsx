@@ -306,7 +306,7 @@ function tree(bag: Bag, x: number, z: number, s: number, leaf: string, r: () => 
 // ---------------------------------------------------------------- materials
 function materials(night = false) {
   const M: Record<string, THREE.Material> = {}, shared: Record<string, PBR> = {}, kindOf: Record<string, Layers> = {};
-  const std = (o: THREE.MeshStandardMaterialParameters & {normalScale?: number}) => { const {normalScale, ...rest} = o; const m = new THREE.MeshStandardMaterial({roughness: 0.82, metalness: 0, ...rest}); if (normalScale && m.normalMap) m.normalScale.set(normalScale, normalScale); return m; };
+  const std = (o: Omit<THREE.MeshStandardMaterialParameters, 'normalScale'> & {normalScale?: number}) => { const {normalScale, ...rest} = o; const m = new THREE.MeshStandardMaterial({roughness: 0.82, metalness: 0, ...rest}); if (normalScale && m.normalMap) m.normalScale.set(normalScale, normalScale); return m; };
   const env = envTex(night), envI = night ? 0.5 : 0.7;
   /** PBR material set: shared normal/roughness maps per kind, own albedo per colour. rx/ry = texture repeat */
   const pm = (kind: string, L: () => Layers, albedo: Layers | null, nStr: number, rx = 1, ry = 1) => {

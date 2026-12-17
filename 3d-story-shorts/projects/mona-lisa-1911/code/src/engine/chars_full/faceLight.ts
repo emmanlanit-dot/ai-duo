@@ -14,9 +14,10 @@ import * as THREE from 'three';
 import {XV, type Tod} from '../look/look';
 
 type M3 = [number, number, number];
+type FaceTod = 'day' | 'golden' | 'workshop' | 'indoor' | 'night';
 /** linear multipliers on the painted face colour (computed from RC Lab targets, see REPORT.md). lit = sunlit core,
  *  rim = sunlit side's soft falloff, cast = face inside a cast shadow, castRim = its far rim. shape = [T0, T1, zMin, brimK] */
-export const FACE_LIGHT: Record<Tod | 'night', {lit: M3; rim: M3; cast: M3; castRim: M3; shape: [number, number, number, number]}> = {
+export const FACE_LIGHT: Record<FaceTod, {lit: M3; rim: M3; cast: M3; castRim: M3; shape: [number, number, number, number]}> = {
   // RC day: core L 98-100 neutral; rim L ~89 a +7 b -9; (no RC face in a day cast shadow in the sample: L 85 lilac keeps it readable)
   // self-shadow (rim) = cast shadow = Lab (83, 6.5, -9) at full shade (no sun either way); rim inside a cast shadow (74, 8.5, -12) -> measured outer bin ~89-90 after ink anti-aliasing and the grade (RC 89-92)
   // lit: RC day cores are neutral-warm white (a* ~0, b* +1.6..1.9); ours came out a* +1.5 b* -1.6 (lilac cast) -> warm it slightly
@@ -31,6 +32,13 @@ export const FACE_LIGHT: Record<Tod | 'night', {lit: M3; rim: M3; cast: M3; cast
 };
 /** lamp used as the face key light in practical-lit interiors (Cart.tsx Lights: IN spot) */
 const WORKSHOP_LAMP: M3 = [11.7, 2.3, -0.4];
+/** map every look preset to a face-light preset. Fallbacks for presets without their own face light:
+ *  roblox/rbxsoft/rbxday -> day; rbxnight -> night; rbxkitchen -> workshop; rbxdayin/rbxhouse -> indoor (daylight interior). */
+const FACE_TOD: Record<Tod, FaceTod> = {
+  day: 'day', golden: 'golden', workshop: 'workshop', indoor: 'indoor',
+  roblox: 'day', rbxsoft: 'day', rbxnight: 'night', rbxkitchen: 'workshop',
+  rbxdayin: 'indoor', rbxday: 'day', rbxhouse: 'indoor',
+};
 
 const v3 = (a: M3) => new THREE.Vector3(...a);
 /** shared uniforms of every face/hat material (values updated once per frame by setFaceLight) */
@@ -53,7 +61,7 @@ export const sunOffset = (sunOff: M3, sw = 0) => new THREE.Vector3((sunOff[0] + 
  *  renders) instead of reading PREM.premSunDir, which Lights only sets while the R3F tree renders. */
 export function setFaceLight(tod: Tod, k = 0, sun?: THREE.Vector3) {
   if (sun) FACE_U.fSun.value.copy(sun).normalize();
-  const a = FACE_LIGHT[tod], b = FACE_LIGHT.night, L = (x: M3, y: M3) => new THREE.Vector3(...x).lerp(new THREE.Vector3(...y), k);
+  const a = FACE_LIGHT[FACE_TOD[tod]], b = FACE_LIGHT.night, L = (x: M3, y: M3) => new THREE.Vector3(...x).lerp(new THREE.Vector3(...y), k);
   FACE_U.fLitMul.value.copy(L(a.lit, b.lit)); FACE_U.fRimMul.value.copy(L(a.rim, b.rim));
   FACE_U.fCastMul.value.copy(L(a.cast, b.cast)); FACE_U.fCastRimMul.value.copy(L(a.castRim, b.castRim));
   const s = a.shape; FACE_U.fShape.value.set(XV('fT0', s[0]), XV('fT1', s[1]), XV('fz', s[2]), XV('fbrim', s[3]));
