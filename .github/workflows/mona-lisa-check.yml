@@ -1,0 +1,58 @@
+# Validation-only check for the Mona Lisa 1911 short: install from the lock file, run the gates, then typecheck.
+# No render, no preview, no browser libraries: the gates are pure Node maths.
+# The delivery render stays on the creator's machine (AGENTS.md rule 6).
+name: mona-lisa-check
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mona-lisa-check
+  cancel-in-progress: false
+
+env:
+  VIDEO: 09_mona_lisa
+
+jobs:
+  check:
+    name: Gates and typecheck
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        # defaults.run cannot read env; keep this path in step with the project folder
+        working-directory: 3d-story-shorts/projects/mona-lisa-1911/code
+    steps:
+      - name: Check out project
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: 3d-story-shorts/projects/mona-lisa-1911/code/package-lock.json
+
+      - name: Install from the lock file
+        run: |
+          set -euo pipefail
+          test -f package-lock.json || { echo "::error::package-lock.json is missing"; exit 1; }
+          npm ci --no-audit --no-fund
+          test -x node_modules/.bin/tsx || { echo "::error::tsx is missing after npm ci - the lock file is incomplete"; exit 1; }
+          test -f node_modules/esbuild/package.json || { echo "::error::esbuild is missing after npm ci - the lock file is incomplete"; exit 1; }
+          node -e "require('esbuild').transformSync('const x: number = 1', {loader:'ts'})"
+          npx tsx --version
+
+      - name: Run gates (must report hard=0)
+        run: |
+          set -euo pipefail
+          npx tsx --tsconfig "src/videos/$VIDEO/tsconfig.json" src/engine/check/gates.ts 2>&1 | tee "$RUNNER_TEMP/gates.log"
+          grep -q "GATES: PASS  hard=0" "$RUNNER_TEMP/gates.log" || { echo "::error::Gates did not report hard=0"; exit 1; }
+
+      - name: Typecheck
+        run: |
+          set -euo pipefail
+          npx tsc -p "src/videos/$VIDEO/tsconfig.json" --noEmit
